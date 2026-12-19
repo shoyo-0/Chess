@@ -19,11 +19,18 @@ function createSeededRandom(seed: number) {
   };
 }
 
+const squareTexCache = new Map<string, THREE.CanvasTexture>();
+const coordsTexCache = new Map<string, THREE.CanvasTexture>();
+
 export function createSquareTexture(
   type: 'wood' | 'marble' | 'matte' | 'grid',
   baseHex: string,
   seed: number
 ): THREE.CanvasTexture {
+  const key = `${type}|${baseHex}|${seed}`;
+  const cached = squareTexCache.get(key);
+  if (cached) return cached;
+
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -57,8 +64,7 @@ export function createSquareTexture(
     }
     ctx.putImageData(img, 0, 0);
   } else if (type === 'marble') {
-    // Soft stone mottling
-    for (let i = 0; i < 45; i++) {
+    for (let i = 0; i < 40; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
       const rad = 25 + rand() * 70;
@@ -72,7 +78,6 @@ export function createSquareTexture(
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, size, size);
     }
-    // Delicate veins
     const isLight = (r + g + b) / 3 > 128;
     const veinCount = 4 + Math.floor(rand() * 3);
     for (let v = 0; v < veinCount; v++) {
@@ -92,12 +97,11 @@ export function createSquareTexture(
       ctx.stroke();
     }
   } else if (type === 'matte') {
-    // Subtle woven/tournament baize texture
     const img = ctx.getImageData(0, 0, size, size);
     const data = img.data;
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const grain = ((rand() - 0.5) * 10) + (Math.sin(x * 0.6) * Math.cos(y * 0.6) * 2.5);
+        const grain = (rand() - 0.5) * 10 + Math.sin(x * 0.6) * Math.cos(y * 0.6) * 2.5;
         const idx = (y * size + x) * 4;
         data[idx] = clampByte(r + grain);
         data[idx + 1] = clampByte(g + grain);
@@ -107,7 +111,6 @@ export function createSquareTexture(
     }
     ctx.putImageData(img, 0, 0);
   } else if (type === 'grid') {
-    // Sleek cyber tile with inner bevel + faint tech grid
     const grad = ctx.createLinearGradient(0, 0, size, size);
     grad.addColorStop(0, `rgb(${clampByte(r + 12)}, ${clampByte(g + 16)}, ${clampByte(b + 22)})`);
     grad.addColorStop(1, `rgb(${clampByte(r - 8)}, ${clampByte(g - 8)}, ${clampByte(b - 6)})`);
@@ -132,33 +135,67 @@ export function createSquareTexture(
     }
   }
 
-  // Subtle tile border chamfer for crisp square separation
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.15)';
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, size - 2, size - 2);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.anisotropy = 4;
   texture.needsUpdate = true;
+  squareTexCache.set(key, texture);
   return texture;
 }
 
-export function createCoordTexture(label: string, color: string): THREE.CanvasTexture {
-  const size = 96;
+/**
+ * Bakes all 32 board coordinate labels (A-H, 1-8 on all 4 frame borders)
+ * into a single transparent overlay texture — 1 draw call instead of 32!
+ */
+export function createBoardCoordsTexture(colorHex: string): THREE.CanvasTexture {
+  const cached = coordsTexCache.get(colorHex);
+  if (cached) return cached;
+
+  const size = 1024;
+  const worldSpan = 9.12;
+  const pxPerUnit = size / worldSpan;
+  const center = size / 2;
+
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
-  ctx.fillStyle = color;
-  ctx.font = '700 48px "Zain", system-ui, sans-serif';
+
+  ctx.fillStyle = colorHex;
+  ctx.globalAlpha = 0.82;
+  ctx.font = '700 28px "Zain", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, size / 2, size / 2 + 2);
+
+  const files = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  const drawAt = (label: string, wx: number, wz: number, rotRad = 0) => {
+    const px = center + wx * pxPerUnit;
+    const py = center + wz * pxPerUnit;
+    ctx.save();
+    ctx.translate(px, py);
+    if (rotRad !== 0) ctx.rotate(rotRad);
+    ctx.fillText(label, 0, 1);
+    ctx.restore();
+  };
+
+  for (let i = 0; i < 8; i++) {
+    const wx = i - 3.5;
+    const wzRank = 3.5 - i;
+    drawAt(files[i], wx, 4.32, 0);
+    drawAt(files[i], wx, -4.32, Math.PI);
+    drawAt(String(i + 1), -4.32, wzRank, 0);
+    drawAt(String(i + 1), 4.32, wzRank, Math.PI);
+  }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
   texture.needsUpdate = true;
+  coordsTexCache.set(colorHex, texture);
   return texture;
 }

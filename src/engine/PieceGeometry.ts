@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Color, PieceSymbol } from 'chess.js';
 
-function createLathe(points: Array<[number, number]>, segments = 32): THREE.LatheGeometry {
+function createLathe(points: Array<[number, number]>, segments = 22): THREE.LatheGeometry {
   const vecs = points.map(([r, y]) => new THREE.Vector2(r, y));
   const geo = new THREE.LatheGeometry(vecs, segments);
   geo.computeVertexNormals();
@@ -16,9 +17,64 @@ interface PiecePart {
   isAccent?: boolean;
 }
 
-const cachedBlueprints = new Map<PieceSymbol, PiecePart[]>();
+interface MergedPieceBlueprint {
+  body: THREE.BufferGeometry;
+  accent: THREE.BufferGeometry | null;
+}
 
-function buildPawnBlueprint(): PiecePart[] {
+const cachedMergedBlueprints = new Map<PieceSymbol, MergedPieceBlueprint>();
+
+function normalizeForMerge(raw: THREE.BufferGeometry): THREE.BufferGeometry {
+  const geo = raw.index ? raw.toNonIndexed() : raw.clone();
+  // Pieces use solid PBR materials (no UV maps), so strip UVs for clean uniform merging
+  if (geo.getAttribute('uv')) geo.deleteAttribute('uv');
+  if (!geo.getAttribute('normal')) geo.computeVertexNormals();
+  return geo;
+}
+
+function bakeMergedBlueprint(parts: PiecePart[]): MergedPieceBlueprint {
+  const bodyGeos: THREE.BufferGeometry[] = [];
+  const accentGeos: THREE.BufferGeometry[] = [];
+  const matrix = new THREE.Matrix4();
+  const quat = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scl = new THREE.Vector3();
+  const euler = new THREE.Euler();
+
+  for (const part of parts) {
+    const g = normalizeForMerge(part.geometry);
+    pos.set(...(part.position ?? [0, 0, 0]));
+    euler.set(...(part.rotation ?? [0, 0, 0]));
+    quat.setFromEuler(euler);
+    scl.set(...(part.scale ?? [1, 1, 1]));
+    matrix.compose(pos, quat, scl);
+    g.applyMatrix4(matrix);
+
+    if (part.isAccent) accentGeos.push(g);
+    else bodyGeos.push(g);
+  }
+
+  // Dispose temporary source geometries
+  const uniqueSources = new Set(parts.map((p) => p.geometry));
+  uniqueSources.forEach((g) => g.dispose());
+
+  const body = mergeGeometries(bodyGeos, false);
+  bodyGeos.forEach((g) => g.dispose());
+  body.computeBoundingSphere();
+  body.computeBoundingBox();
+
+  let accent: THREE.BufferGeometry | null = null;
+  if (accentGeos.length > 0) {
+    accent = mergeGeometries(accentGeos, false);
+    accentGeos.forEach((g) => g.dispose());
+    accent.computeBoundingSphere();
+    accent.computeBoundingBox();
+  }
+
+  return { body, accent };
+}
+
+function buildPawnParts(): PiecePart[] {
   const body = createLathe([
     [0.0, 0.0],
     [0.31, 0.0],
@@ -36,8 +92,8 @@ function buildPawnBlueprint(): PiecePart[] {
     [0.0, 0.71],
   ]);
 
-  const head = new THREE.SphereGeometry(0.155, 28, 22);
-  const accentRing = new THREE.TorusGeometry(0.285, 0.016, 12, 32);
+  const head = new THREE.SphereGeometry(0.155, 18, 14);
+  const accentRing = new THREE.TorusGeometry(0.285, 0.016, 8, 22);
 
   return [
     { geometry: body },
@@ -46,7 +102,7 @@ function buildPawnBlueprint(): PiecePart[] {
   ];
 }
 
-function buildRookBlueprint(): PiecePart[] {
+function buildRookParts(): PiecePart[] {
   const body = createLathe([
     [0.0, 0.0],
     [0.34, 0.0],
@@ -67,20 +123,19 @@ function buildRookBlueprint(): PiecePart[] {
   const parts: PiecePart[] = [
     { geometry: body },
     {
-      geometry: new THREE.TorusGeometry(0.315, 0.017, 12, 32),
+      geometry: new THREE.TorusGeometry(0.315, 0.017, 8, 22),
       position: [0, 0.065, 0],
       rotation: [Math.PI / 2, 0, 0],
       isAccent: true,
     },
     {
-      geometry: new THREE.TorusGeometry(0.215, 0.014, 12, 32),
+      geometry: new THREE.TorusGeometry(0.215, 0.014, 8, 22),
       position: [0, 0.81, 0],
       rotation: [Math.PI / 2, 0, 0],
       isAccent: true,
     },
   ];
 
-  // 6 battlements around turret rim
   const merlonGeo = new THREE.BoxGeometry(0.11, 0.14, 0.085);
   const count = 6;
   const radius = 0.212;
@@ -96,7 +151,7 @@ function buildRookBlueprint(): PiecePart[] {
   return parts;
 }
 
-function buildKnightBlueprint(): PiecePart[] {
+function buildKnightParts(): PiecePart[] {
   const pedestal = createLathe([
     [0.0, 0.0],
     [0.345, 0.0],
@@ -110,41 +165,32 @@ function buildKnightBlueprint(): PiecePart[] {
     [0.0, 0.37],
   ]);
 
-  // Sculpted classical Staunton horse head profile (facing +Z after rotation)
   const horseShape = new THREE.Shape();
   horseShape.moveTo(-0.14, 0.0);
   horseShape.quadraticCurveTo(-0.22, 0.16, -0.2, 0.36);
   horseShape.quadraticCurveTo(-0.18, 0.56, -0.05, 0.72);
-  // Ear tip
   horseShape.lineTo(-0.08, 0.84);
   horseShape.lineTo(0.03, 0.76);
-  // Forehead & bridge of nose
   horseShape.quadraticCurveTo(0.14, 0.72, 0.24, 0.57);
-  // Muzzle & nostrils
   horseShape.quadraticCurveTo(0.28, 0.49, 0.22, 0.42);
   horseShape.lineTo(0.13, 0.44);
-  // Jawline & throat
   horseShape.quadraticCurveTo(0.07, 0.47, 0.04, 0.42);
   horseShape.quadraticCurveTo(0.14, 0.28, 0.16, 0.11);
   horseShape.lineTo(0.14, 0.0);
   horseShape.closePath();
 
-  const extrudeSettings: THREE.ExtrudeGeometryOptions = {
+  const headGeo = new THREE.ExtrudeGeometry(horseShape, {
     depth: 0.14,
     bevelEnabled: true,
-    bevelThickness: 0.055,
-    bevelSize: 0.042,
-    bevelSegments: 5,
-    curveSegments: 16,
-  };
-
-  const headGeo = new THREE.ExtrudeGeometry(horseShape, extrudeSettings);
-  // Center extrusion along Z, then rotate so horse faces +Z (forward across the board)
+    bevelThickness: 0.052,
+    bevelSize: 0.04,
+    bevelSegments: 3,
+    curveSegments: 10,
+  });
   headGeo.translate(0, 0, -0.07);
   headGeo.rotateY(-Math.PI / 2);
   headGeo.computeVertexNormals();
 
-  // Mane crest accent
   const maneShape = new THREE.Shape();
   maneShape.moveTo(-0.16, 0.12);
   maneShape.quadraticCurveTo(-0.26, 0.34, -0.22, 0.56);
@@ -158,7 +204,8 @@ function buildKnightBlueprint(): PiecePart[] {
     bevelEnabled: true,
     bevelThickness: 0.015,
     bevelSize: 0.015,
-    bevelSegments: 3,
+    bevelSegments: 2,
+    curveSegments: 8,
   });
   maneGeo.translate(0, 0, -0.02);
   maneGeo.rotateY(-Math.PI / 2);
@@ -169,7 +216,7 @@ function buildKnightBlueprint(): PiecePart[] {
     { geometry: headGeo, position: [0, 0.34, 0] },
     { geometry: maneGeo, position: [0, 0.34, 0], isAccent: true },
     {
-      geometry: new THREE.TorusGeometry(0.32, 0.017, 12, 32),
+      geometry: new THREE.TorusGeometry(0.32, 0.017, 8, 22),
       position: [0, 0.065, 0],
       rotation: [Math.PI / 2, 0, 0],
       isAccent: true,
@@ -177,7 +224,7 @@ function buildKnightBlueprint(): PiecePart[] {
   ];
 }
 
-function buildBishopBlueprint(): PiecePart[] {
+function buildBishopParts(): PiecePart[] {
   const body = createLathe([
     [0.0, 0.0],
     [0.345, 0.0],
@@ -198,15 +245,15 @@ function buildBishopBlueprint(): PiecePart[] {
     [0.0, 1.32],
   ]);
 
-  const finial = new THREE.SphereGeometry(0.06, 20, 16);
-  const sash = new THREE.TorusGeometry(0.155, 0.015, 10, 28);
+  const finial = new THREE.SphereGeometry(0.06, 14, 10);
+  const sash = new THREE.TorusGeometry(0.155, 0.015, 8, 20);
 
   return [
     { geometry: body },
     { geometry: finial, position: [0, 1.36, 0], isAccent: true },
     { geometry: sash, position: [0, 0.79, 0], rotation: [Math.PI / 2, 0, 0], isAccent: true },
     {
-      geometry: new THREE.TorusGeometry(0.32, 0.017, 12, 32),
+      geometry: new THREE.TorusGeometry(0.32, 0.017, 8, 22),
       position: [0, 0.065, 0],
       rotation: [Math.PI / 2, 0, 0],
       isAccent: true,
@@ -214,7 +261,7 @@ function buildBishopBlueprint(): PiecePart[] {
   ];
 }
 
-function buildQueenBlueprint(): PiecePart[] {
+function buildQueenParts(): PiecePart[] {
   const body = createLathe([
     [0.0, 0.0],
     [0.37, 0.0],
@@ -238,23 +285,22 @@ function buildQueenBlueprint(): PiecePart[] {
 
   const parts: PiecePart[] = [
     { geometry: body },
-    { geometry: new THREE.SphereGeometry(0.07, 22, 18), position: [0, 1.5, 0], isAccent: true },
+    { geometry: new THREE.SphereGeometry(0.07, 14, 12), position: [0, 1.5, 0], isAccent: true },
     {
-      geometry: new THREE.TorusGeometry(0.345, 0.018, 12, 32),
+      geometry: new THREE.TorusGeometry(0.345, 0.018, 8, 22),
       position: [0, 0.07, 0],
       rotation: [Math.PI / 2, 0, 0],
       isAccent: true,
     },
     {
-      geometry: new THREE.TorusGeometry(0.195, 0.015, 12, 32),
+      geometry: new THREE.TorusGeometry(0.195, 0.015, 8, 20),
       position: [0, 1.015, 0],
       rotation: [Math.PI / 2, 0, 0],
       isAccent: true,
     },
   ];
 
-  // Crown pearls around coronet
-  const pearlGeo = new THREE.SphereGeometry(0.036, 14, 12);
+  const pearlGeo = new THREE.SphereGeometry(0.036, 10, 8);
   const count = 8;
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2;
@@ -268,7 +314,7 @@ function buildQueenBlueprint(): PiecePart[] {
   return parts;
 }
 
-function buildKingBlueprint(): PiecePart[] {
+function buildKingParts(): PiecePart[] {
   const body = createLathe([
     [0.0, 0.0],
     [0.39, 0.0],
@@ -297,13 +343,13 @@ function buildKingBlueprint(): PiecePart[] {
     { geometry: crossV, position: [0, 1.66, 0], isAccent: true },
     { geometry: crossH, position: [0, 1.71, 0], isAccent: true },
     {
-      geometry: new THREE.TorusGeometry(0.365, 0.019, 12, 32),
+      geometry: new THREE.TorusGeometry(0.365, 0.019, 8, 22),
       position: [0, 0.075, 0],
       rotation: [Math.PI / 2, 0, 0],
       isAccent: true,
     },
     {
-      geometry: new THREE.TorusGeometry(0.21, 0.016, 12, 32),
+      geometry: new THREE.TorusGeometry(0.21, 0.016, 8, 20),
       position: [0, 1.125, 0],
       rotation: [Math.PI / 2, 0, 0],
       isAccent: true,
@@ -311,31 +357,34 @@ function buildKingBlueprint(): PiecePart[] {
   ];
 }
 
-function getBlueprint(type: PieceSymbol): PiecePart[] {
-  let bp = cachedBlueprints.get(type);
+function getMergedBlueprint(type: PieceSymbol): MergedPieceBlueprint {
+  let bp = cachedMergedBlueprints.get(type);
   if (bp) return bp;
 
+  let parts: PiecePart[];
   switch (type) {
     case 'p':
-      bp = buildPawnBlueprint();
+      parts = buildPawnParts();
       break;
     case 'r':
-      bp = buildRookBlueprint();
+      parts = buildRookParts();
       break;
     case 'n':
-      bp = buildKnightBlueprint();
+      parts = buildKnightParts();
       break;
     case 'b':
-      bp = buildBishopBlueprint();
+      parts = buildBishopParts();
       break;
     case 'q':
-      bp = buildQueenBlueprint();
+      parts = buildQueenParts();
       break;
     case 'k':
-      bp = buildKingBlueprint();
+      parts = buildKingParts();
       break;
   }
-  cachedBlueprints.set(type, bp);
+
+  bp = bakeMergedBlueprint(parts);
+  cachedMergedBlueprints.set(type, bp);
   return bp;
 }
 
@@ -346,21 +395,20 @@ export function createPieceMesh(
   accentMaterial: THREE.Material
 ): THREE.Group {
   const group = new THREE.Group();
-  const blueprint = getBlueprint(type);
+  const blueprint = getMergedBlueprint(type);
 
-  for (const part of blueprint) {
-    const mesh = new THREE.Mesh(part.geometry, part.isAccent ? accentMaterial : bodyMaterial);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    if (part.position) mesh.position.set(...part.position);
-    if (part.rotation) mesh.rotation.set(...part.rotation);
-    if (part.scale) mesh.scale.set(...part.scale);
-    mesh.userData.isPiecePart = true;
-    mesh.userData.isAccent = !!part.isAccent;
-    group.add(mesh);
+  const bodyMesh = new THREE.Mesh(blueprint.body, bodyMaterial);
+  bodyMesh.castShadow = true;
+  bodyMesh.receiveShadow = false;
+  group.add(bodyMesh);
+
+  if (blueprint.accent) {
+    const accentMesh = new THREE.Mesh(blueprint.accent, accentMaterial);
+    accentMesh.castShadow = true;
+    accentMesh.receiveShadow = false;
+    group.add(accentMesh);
   }
 
-  // Face opposing side (White faces -Z toward rank 8; Black faces +Z toward rank 1)
   if (type === 'n') {
     group.rotation.y = color === 'w' ? Math.PI : 0;
   }
