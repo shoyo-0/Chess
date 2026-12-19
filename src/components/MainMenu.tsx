@@ -4,6 +4,7 @@ import {
   Bot,
   Check,
   Copy,
+  Download,
   Globe,
   GraduationCap,
   Link2,
@@ -41,6 +42,9 @@ interface MainMenuProps {
   onCreateOnlineRoom: (side: OnlineSideChoice, timeControl: TimeControlId) => void;
   onJoinOnlineRoom: (code: string) => void;
   onCancelOnlineRoom: () => void;
+  // PWA 1-click install
+  canInstallApp: boolean;
+  onInstallApp: () => void;
 }
 
 export const MainMenu: React.FC<MainMenuProps> = ({
@@ -57,6 +61,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onCreateOnlineRoom,
   onJoinOnlineRoom,
   onCancelOnlineRoom,
+  canInstallApp,
+  onInstallApp,
 }) => {
   const [selectedMode, setSelectedMode] = useState<'pvp' | 'pvc' | 'online'>(
     initialJoinCode ? 'online' : 'pvp'
@@ -126,14 +132,26 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <span>crownfall</span>
         </div>
 
-        <button
-          className="soft-pill icon-btn"
-          onClick={onToggleSound}
-          title={soundEnabled ? 'Mute sound' : 'Enable sound'}
-        >
-          {soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
-          <span>{soundEnabled ? 'Sound' : 'Muted'}</span>
-        </button>
+        <div className="topbar-actions">
+          {canInstallApp && (
+            <button
+              className="soft-pill icon-btn install-pill-btn"
+              onClick={onInstallApp}
+              title="Install Crownfall as a standalone app"
+            >
+              <Download size={16} />
+              <span>Install App</span>
+            </button>
+          )}
+          <button
+            className="soft-pill icon-btn"
+            onClick={onToggleSound}
+            title={soundEnabled ? 'Mute sound' : 'Enable sound'}
+          >
+            {soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
+            <span>{soundEnabled ? 'Sound' : 'Muted'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Smooth Left Sheet over Live 3D Board */}

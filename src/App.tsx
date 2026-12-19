@@ -24,6 +24,11 @@ import { TeachPanel, type TeachTab } from './components/TeachPanel';
 import { PromotionModal } from './components/PromotionModal';
 import { GameOverModal, type GameOverInfo } from './components/GameOverModal';
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 const PIECE_VALUES: Record<PieceSymbol, number> = {
@@ -192,6 +197,9 @@ export function App() {
   const [strategyStepIndex, setStrategyStepIndex] = useState(0);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
 
+  // PWA install prompt
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
   // Refs for latest callbacks inside Three.js / PeerJS listeners
   const clickHandlerRef = useRef<(sq: Square) => void>(() => {});
   const onlineMsgHandlerRef = useRef<(msg: OnlineMessage) => void>(() => {});
@@ -228,6 +236,32 @@ export function App() {
     () => FAMOUS_STRATEGIES.find((s) => s.id === activeStrategyId) ?? FAMOUS_STRATEGIES[0],
     [activeStrategyId]
   );
+
+  // Capture browser PWA install prompt (Chrome/Edge on Windows, Android, etc.)
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setInstallPrompt(null);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = useCallback(async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null);
+    }
+  }, [installPrompt]);
 
   // Warm up Stockfish WASM silently in background
   useEffect(() => {
@@ -1151,6 +1185,8 @@ export function App() {
           onCreateOnlineRoom={handleCreateOnlineRoom}
           onJoinOnlineRoom={handleJoinOnlineRoom}
           onCancelOnlineRoom={handleCancelOnlineRoom}
+          canInstallApp={!!installPrompt}
+          onInstallApp={handleInstallApp}
         />
       )}
 

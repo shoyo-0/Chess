@@ -162,6 +162,17 @@ button:disabled {
   border-color: var(--border-strong);
 }
 
+.install-pill-btn {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+}
+
+.install-pill-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #121318;
+}
+
 .menu-layout {
   flex: 1;
   display: flex;
